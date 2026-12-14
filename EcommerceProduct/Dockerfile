@@ -1,7 +1,7 @@
 # See https://aka.ms/customizecontainer to learn how to customize your debug container and how Visual Studio uses this Dockerfile to build your images for faster debugging.
 
 # This stage is used when running from VS in fast mode (Default for Debug configuration)
-FROM mcr.microsoft.com/dotnet/aspnet:9.0 AS base
+FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS base
 USER $APP_UID
 WORKDIR /app
 EXPOSE 8080
@@ -9,7 +9,7 @@ EXPOSE 8081
 
 
 # This stage is used to build the service project
-FROM mcr.microsoft.com/dotnet/sdk:9.0 AS build
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 ARG BUILD_CONFIGURATION=Release
 WORKDIR /src
 COPY ["EcommerceProduct.API/EcommerceProduct.API.csproj", "EcommerceProduct.API/"]
@@ -35,7 +35,6 @@ FROM base AS final
 ENV ASPNETCORE_URLS=https://+:5001;http://+:5000
 ENV ASPNET_HTTPS_PORTS=5001
 ENV ASPNET_HTTP_PORTS=5000
-ENV ASPNETCORE_Kestrel__Certificates__Default__Password=<YourPasswordHere>
 ENV ASPNETCORE_Kestrel__Certificates__Default__Path=/app/aspnetapp.pfx
 EXPOSE 5000
 # end for https and http

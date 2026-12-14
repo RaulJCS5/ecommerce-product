@@ -1,6 +1,7 @@
 using EcommerceProduct.API.Entities;
 using EcommerceProduct.API.Repository.Interface;
 using EcommerceProduct.API.Services.Interface;
+using Microsoft.AspNetCore.Identity;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -9,10 +10,12 @@ namespace EcommerceProduct.API.Services.Implementation
     public class UserService : IUserService
     {
         private readonly IUserRepository _userRepository;
+        private readonly IPasswordHasher<User> _passwordHasher;
 
-        public UserService(IUserRepository userRepository)
+        public UserService(IUserRepository userRepository, IPasswordHasher<User> passwordHasher)
         {
             _userRepository = userRepository ?? throw new ArgumentNullException(nameof(userRepository));
+            _passwordHasher = passwordHasher;
         }
 
         public async Task<User?> ValidateUserAsync(string username, string password)
@@ -22,8 +25,18 @@ namespace EcommerceProduct.API.Services.Implementation
             if (user == null || !user.IsActive)
                 return null;
 
-            if (!VerifyPassword(password, user.PasswordHash))
+            var verification = user.PasswordHash.Contains(':')
+                ? VerifyLegacyPassword(password, user.PasswordHash)
+                : _passwordHasher.VerifyHashedPassword(user, user.PasswordHash, password);
+
+            if (verification == PasswordVerificationResult.Failed)
                 return null;
+
+            if (verification == PasswordVerificationResult.SuccessRehashNeeded)
+            {
+                user.PasswordHash = _passwordHasher.HashPassword(user, password);
+                await _userRepository.SaveChangesAsync();
+            }
 
             return user;
         }
@@ -33,7 +46,7 @@ namespace EcommerceProduct.API.Services.Implementation
             if (await UserExistsAsync(user.Username, user.Email))
                 throw new InvalidOperationException("Username or email already exists");
 
-            user.PasswordHash = HashPassword(password);
+            user.PasswordHash = _passwordHasher.HashPassword(user, password);
             user.CreatedAt = DateTime.UtcNow;
 
             return await _userRepository.CreateUserAsync(user);
@@ -72,44 +85,21 @@ namespace EcommerceProduct.API.Services.Implementation
             return await _userRepository.DeleteUserAsync(userId);
         }
 
-        public string HashPassword(string password)
+        private static PasswordVerificationResult VerifyLegacyPassword(string password, string storedHash)
         {
-            using var sha256 = SHA256.Create();
-            var salt = GenerateSalt();
-            var passwordWithSalt = password + salt;
-            var hashedBytes = sha256.ComputeHash(Encoding.UTF8.GetBytes(passwordWithSalt));
-            return Convert.ToBase64String(hashedBytes) + ":" + salt;
-        }
-
-        public bool VerifyPassword(string password, string hashedPassword)
-        {
-            try
+            var parts = storedHash.Split(':');
+            Span<byte> expectedHash = stackalloc byte[32];
+            if (parts.Length != 2 ||
+                !Convert.TryFromBase64String(parts[0], expectedHash, out var bytesWritten) ||
+                bytesWritten != expectedHash.Length)
             {
-                var parts = hashedPassword.Split(':');
-                if (parts.Length != 2) return false;
-
-                var hash = parts[0];
-                var salt = parts[1];
-
-                using var sha256 = SHA256.Create();
-                var passwordWithSalt = password + salt;
-                var hashedBytes = sha256.ComputeHash(Encoding.UTF8.GetBytes(passwordWithSalt));
-                var computedHash = Convert.ToBase64String(hashedBytes);
-
-                return hash == computedHash;
+                return PasswordVerificationResult.Failed;
             }
-            catch
-            {
-                return false;
-            }
-        }
 
-        private string GenerateSalt()
-        {
-            var saltBytes = new byte[16];
-            using var rng = RandomNumberGenerator.Create();
-            rng.GetBytes(saltBytes);
-            return Convert.ToBase64String(saltBytes);
+            var actualHash = SHA256.HashData(Encoding.UTF8.GetBytes(password + parts[1]));
+            return CryptographicOperations.FixedTimeEquals(actualHash, expectedHash)
+                ? PasswordVerificationResult.SuccessRehashNeeded
+                : PasswordVerificationResult.Failed;
         }
 
         public async Task<IEnumerable<User>> GetAllUsersAsync()

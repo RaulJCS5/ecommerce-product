@@ -1,4 +1,3 @@
-using AutoMapper;
 using EcommerceProduct.API.Entities;
 using EcommerceProduct.API.Models;
 using EcommerceProduct.API.Services.Interface;
@@ -14,13 +13,11 @@ namespace EcommerceProduct.API.Controllers
     public class ProductsController : ControllerBase
     {
         private readonly IProductService _productService;
-        private readonly IMapper _mapper;
         const int maxProductsPageSize = 20;
 
-        public ProductsController(IProductService productService, IMapper mapper)
+        public ProductsController(IProductService productService)
         {
             _productService = productService ?? throw new ArgumentNullException(nameof(productService));
-            _mapper = mapper ?? throw new ArgumentNullException(nameof(mapper));
         }
 
         /// <summary>
@@ -71,7 +68,7 @@ namespace EcommerceProduct.API.Controllers
 
                 Response.Headers.Append("X-Pagination", JsonSerializer.Serialize(paginationMetadata));
 
-                return Ok(_mapper.Map<IEnumerable<ProductDto>>(productEntities));
+                return Ok(productEntities.Select(entity => entity.ToDto()).ToList());
             }
             catch (Exception ex)
             {
@@ -100,10 +97,10 @@ namespace EcommerceProduct.API.Controllers
 
                 if (includeReviews)
                 {
-                    return Ok(_mapper.Map<ProductWithReviewsDto>(product));
+                    return Ok(product.ToDtoWithReviews());
                 }
 
-                return Ok(_mapper.Map<ProductDto>(product));
+                return Ok(product.ToDto());
             }
             catch (Exception ex)
             {
@@ -133,10 +130,10 @@ namespace EcommerceProduct.API.Controllers
                     return BadRequest("Category does not exist.");
                 }
 
-                var productEntity = _mapper.Map<Product>(product);
+                var productEntity = product.ToEntity();
                 var createdProduct = await _productService.CreateProductAsync(productEntity);
 
-                var createdProductToReturn = _mapper.Map<ProductDto>(createdProduct);
+                var createdProductToReturn = createdProduct.ToDto();
 
                 return CreatedAtRoute("GetProduct",
                     new { productId = createdProductToReturn.Id },

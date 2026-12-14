@@ -1,4 +1,3 @@
-using AutoMapper;
 using EcommerceProduct.API.Entities;
 using EcommerceProduct.API.Models;
 using EcommerceProduct.API.Repository.Interface;
@@ -9,12 +8,10 @@ namespace EcommerceProduct.API.Services.Implementation
     public class ProductCategoriesService : IProductCategoriesService
     {
         private readonly IProductCategoriesRepository _productCategoriesRepository;
-        private readonly IMapper _mapper;
 
-        public ProductCategoriesService(IProductCategoriesRepository productCategoriesRepository, IMapper mapper)
+        public ProductCategoriesService(IProductCategoriesRepository productCategoriesRepository)
         {
             _productCategoriesRepository = productCategoriesRepository ?? throw new ArgumentNullException(nameof(productCategoriesRepository));
-            _mapper = mapper ?? throw new ArgumentNullException(nameof(mapper));
         }
 
         public async Task<IEnumerable<ProductCategory>> GetAllCategoriesAsync()
@@ -52,7 +49,7 @@ namespace EcommerceProduct.API.Services.Implementation
                 throw new InvalidOperationException($"A category with the name '{categoryDto.Name}' already exists.");
 
             // Map DTO to Entity
-            var categoryEntity = _mapper.Map<ProductCategory>(categoryDto);
+            var categoryEntity = categoryDto.ToEntity();
             categoryEntity.CreatedDate = DateTime.UtcNow;
             categoryEntity.IsActive = true;
 

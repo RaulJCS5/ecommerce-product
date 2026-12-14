@@ -2,7 +2,6 @@
 using EcommerceProduct.API.Services.Interface;
 using EcommerceProduct.API.Entities;
 using EcommerceProduct.API.Models;
-using AutoMapper;
 
 namespace EcommerceProduct.API.Services.Implementation
 {
@@ -11,18 +10,15 @@ namespace EcommerceProduct.API.Services.Implementation
         private readonly IProductReviewRepository _productReviewRepository;
         private readonly IProductService _productService;
         private readonly IUserService _userService;
-        private readonly IMapper _mapper;
 
         public ProductReviewService(
             IProductReviewRepository productReviewRepository,
             IProductService productService,
-            IUserService userService,
-            IMapper mapper)
+            IUserService userService)
         {
             _productReviewRepository = productReviewRepository ?? throw new ArgumentNullException(nameof(productReviewRepository));
             _productService = productService ?? throw new ArgumentNullException(nameof(productService));
             _userService = userService ?? throw new ArgumentNullException(nameof(userService));
-            _mapper = mapper ?? throw new ArgumentNullException(nameof(mapper));
         }
 
         public async Task<IEnumerable<ProductReview>> GetProductReviewsAsync(int productId)

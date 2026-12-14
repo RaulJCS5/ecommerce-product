@@ -1,4 +1,3 @@
-using AutoMapper;
 using Microsoft.AspNetCore.Mvc;
 using EcommerceProduct.API.Models;
 using Microsoft.AspNetCore.Authorization;
@@ -13,18 +12,14 @@ namespace EcommerceProduct.API.Controllers
     {
         private readonly IProductReviewService _productReviewService;
         private readonly IUserService _userService;
-        private readonly IMapper _mapper;
 
         public ProductReviewsController(IProductReviewService productReviewService,
-            IUserService userService,
-            IMapper mapper)
+            IUserService userService)
         {
             _productReviewService = productReviewService ??
                 throw new ArgumentNullException(nameof(productReviewService));
             _userService = userService ??
                 throw new ArgumentNullException(nameof(userService));
-            _mapper = mapper ??
-                throw new ArgumentNullException(nameof(mapper));
         }
 
         /// <summary>
@@ -55,7 +50,7 @@ namespace EcommerceProduct.API.Controllers
             try
             {
                 var reviewsForProduct = await _productReviewService.GetProductReviewsAsync(productId);
-                return Ok(_mapper.Map<IEnumerable<ProductReviewDto>>(reviewsForProduct));
+                return Ok(reviewsForProduct.Where(review => review.IsApproved).Select(review => review.ToDto()).ToList());
             }
             catch (InvalidOperationException ex)
             {
@@ -81,12 +76,12 @@ namespace EcommerceProduct.API.Controllers
             {
                 var reviewForProduct = await _productReviewService.GetProductReviewAsync(productId, reviewId);
 
-                if (reviewForProduct == null)
+                if (reviewForProduct is not { IsApproved: true })
                 {
                     return NotFound("Review not found.");
                 }
 
-                return Ok(_mapper.Map<ProductReviewDto>(reviewForProduct));
+                return Ok(reviewForProduct.ToDto());
             }
             catch (InvalidOperationException ex)
             {
@@ -120,7 +115,7 @@ namespace EcommerceProduct.API.Controllers
 
                 var reviewEntity = await _productReviewService.CreateProductReviewAsync(productId, review, currentUserId);
 
-                var createdReviewToReturn = _mapper.Map<ProductReviewDto>(reviewEntity);
+                var createdReviewToReturn = reviewEntity.ToDto();
 
                 return CreatedAtRoute("GetProductReview",
                     new { productId = productId, reviewId = createdReviewToReturn.Id },
@@ -148,7 +143,7 @@ namespace EcommerceProduct.API.Controllers
         /// <param name="approve">Whether to approve or disapprove the review</param>
         /// <returns>No content if successful</returns>
         [HttpPatch("{reviewId}/approve")]
-        [Authorize(Roles = "Admin")]
+        [Authorize(Policy = "MustBeAdmin")]
         public async Task<ActionResult> ApproveProductReview(int productId, int reviewId, [FromBody] bool approve)
         {
             try
@@ -181,8 +176,7 @@ namespace EcommerceProduct.API.Controllers
             try
             {
                 var currentUserId = GetCurrentUserId();
-                var userRole = User.FindFirst("role_name")?.Value;
-                var isAdmin = userRole == "Admin";
+                var isAdmin = User.IsInRole("Admin");
 
                 var deleted = await _productReviewService.DeleteProductReviewAsync(productId, reviewId, currentUserId, isAdmin);
 
@@ -193,9 +187,9 @@ namespace EcommerceProduct.API.Controllers
 
                 return NoContent();
             }
-            catch (UnauthorizedAccessException ex)
+            catch (UnauthorizedAccessException)
             {
-                return Forbid(ex.Message);
+                return Forbid();
             }
             catch (InvalidOperationException ex)
             {

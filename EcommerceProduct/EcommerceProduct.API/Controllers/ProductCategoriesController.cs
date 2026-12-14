@@ -1,4 +1,3 @@
-using AutoMapper;
 using Microsoft.AspNetCore.Mvc;
 using EcommerceProduct.API.Models;
 using Microsoft.AspNetCore.Authorization;
@@ -12,13 +11,11 @@ namespace EcommerceProduct.API.Controllers
     [Route("api/categories")]
     public class ProductCategoriesController : ControllerBase
     {
-        private readonly IMapper _mapper;
         private readonly IProductCategoriesService _productCategoriesService;
 
-        public ProductCategoriesController(IProductCategoriesService productCategoriesService, IMapper mapper)
+        public ProductCategoriesController(IProductCategoriesService productCategoriesService)
         {
             _productCategoriesService = productCategoriesService ?? throw new ArgumentNullException(nameof(productCategoriesService));
-            _mapper = mapper ?? throw new ArgumentNullException(nameof(mapper));
         }
 
         /// <summary>
@@ -32,7 +29,7 @@ namespace EcommerceProduct.API.Controllers
             try
             {
                 var categoryEntities = await _productCategoriesService.GetAllCategoriesAsync();
-                return Ok(_mapper.Map<IEnumerable<ProductCategoryDto>>(categoryEntities));
+                return Ok(categoryEntities.Select(entity => entity.ToDto()).ToList());
             }
             catch (Exception ex)
             {
@@ -64,7 +61,7 @@ namespace EcommerceProduct.API.Controllers
                     return NotFound("Product category not found.");
                 }
 
-                return Ok(_mapper.Map<ProductCategoryDto>(categoryEntity));
+                return Ok(categoryEntity.ToDto());
             }
             catch (ArgumentException argEx)
             {
@@ -102,7 +99,7 @@ namespace EcommerceProduct.API.Controllers
                 var createdCategory = await _productCategoriesService.CreateCategoryAsync(category);
 
                 // Map to DTO for response
-                var createdCategoryToReturn = _mapper.Map<ProductCategoryDto>(createdCategory);
+                var createdCategoryToReturn = createdCategory.ToDto();
 
                 // Return created response with location header
                 return CreatedAtRoute("GetProductCategory",

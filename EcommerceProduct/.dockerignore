@@ -19,6 +19,10 @@
 **/node_modules
 **/npm-debug.log
 **/obj
+**/*.pfx
+**/*.db
+**/*.db-shm
+**/*.db-wal
 **/secrets.dev.yaml
 **/values.dev.yaml
 LICENSE

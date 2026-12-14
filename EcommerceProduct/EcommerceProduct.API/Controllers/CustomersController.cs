@@ -1,4 +1,3 @@
-using AutoMapper;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using EcommerceProduct.API.Models;
@@ -14,12 +13,12 @@ namespace EcommerceProduct.API.Controllers
     public class CustomersController : ControllerBase
     {
         private readonly ICustomerService _customerService;
-        private readonly IMapper _mapper;
+        private readonly IAuthorizationService _authorization;
 
-        public CustomersController(ICustomerService customerService, IMapper mapper)
+        public CustomersController(ICustomerService customerService, IAuthorizationService authorization)
         {
             _customerService = customerService ?? throw new ArgumentNullException(nameof(customerService));
-            _mapper = mapper ?? throw new ArgumentNullException(nameof(mapper));
+            _authorization = authorization;
         }
 
         /// <summary>
@@ -31,7 +30,7 @@ namespace EcommerceProduct.API.Controllers
         public async Task<ActionResult<IEnumerable<CustomerDto>>> GetCustomers()
         {
             var customerEntities = await _customerService.GetCustomersAsync();
-            return Ok(_mapper.Map<IEnumerable<CustomerDto>>(customerEntities));
+            return Ok(customerEntities.Select(entity => entity.ToDto()).ToList());
         }
 
         /// <summary>
@@ -45,12 +44,13 @@ namespace EcommerceProduct.API.Controllers
         {
             var customerEntity = await _customerService.GetCustomerAsync(customerId, includeOrders);
 
-            if (customerEntity == null)
+            if (customerEntity == null ||
+                !(await _authorization.AuthorizeAsync(User, customerEntity.UserId, "OwnerOrAdmin")).Succeeded)
             {
                 return NotFound();
             }
 
-            return Ok(_mapper.Map<CustomerDto>(customerEntity));
+            return Ok(customerEntity.ToDto());
         }
 
         /// <summary>
@@ -64,7 +64,7 @@ namespace EcommerceProduct.API.Controllers
         //    try
         //    {
         //        var ordersForCustomer = await _customerService.GetCustomerOrdersAsync(customerId);
-        //        return Ok(_mapper.Map<IEnumerable<OrderDto>>(ordersForCustomer));
+        //        return Ok(ordersForCustomer.Select(entity => entity.ToDto()).ToList());
         //    }
         //    catch (ArgumentException)
         //    {
@@ -104,13 +104,13 @@ namespace EcommerceProduct.API.Controllers
                 }
 
                 // Map DTO to Customer entity
-                var customer = _mapper.Map<Customer>(customerProfile);
+                var customer = customerProfile.ToEntity();
 
                 // Create customer profile
                 var createdCustomer = await _customerService.CreateCustomerProfileAsync(currentUserId, customer);
 
                 // Map back to DTO for response
-                var customerDto = _mapper.Map<CustomerDto>(createdCustomer);
+                var customerDto = createdCustomer.ToDto();
 
                 return CreatedAtRoute("GetCustomer", new { customerId = createdCustomer.Id }, customerDto);
             }
@@ -142,7 +142,7 @@ namespace EcommerceProduct.API.Controllers
                 var currentUserId = int.Parse(User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value ?? "0");
 
                 // Map DTO to Customer entity for updating
-                var customerUpdate = _mapper.Map<Customer>(customerProfile);
+                var customerUpdate = customerProfile.ToEntity();
 
                 // Update customer profile using the service
                 var result = await _customerService.UpdateCustomerByUserProfileAsync(currentUserId, customerUpdate);
@@ -181,7 +181,7 @@ namespace EcommerceProduct.API.Controllers
                     return NotFound("Customer profile not found. Please create a customer profile first.");
                 }
 
-                return Ok(_mapper.Map<CustomerDto>(customer));
+                return Ok(customer.ToDto());
             }
             catch (Exception ex)
             {

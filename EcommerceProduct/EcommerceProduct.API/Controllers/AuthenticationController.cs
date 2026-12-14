@@ -1,5 +1,4 @@
-﻿using AutoMapper;
-using EcommerceProduct.API.Entities;
+﻿using EcommerceProduct.API.Entities;
 using EcommerceProduct.API.Models;
 using EcommerceProduct.API.Services.Interface;
 using Microsoft.AspNetCore.Authorization;
@@ -17,14 +16,17 @@ namespace EcommerceProduct.API.Controllers
         private readonly IConfiguration _configuration;
         private readonly IUserService _userService;
         private readonly ICustomerService _customerService;
-        private readonly IMapper _mapper;
+        private readonly IWebHostEnvironment _environment;
+        private readonly IAuthorizationService _authorization;
 
-        public AuthenticationController(IConfiguration configuration, IUserService userService, ICustomerService customerService, IMapper mapper)
+        public AuthenticationController(IConfiguration configuration, IUserService userService, ICustomerService customerService,
+            IWebHostEnvironment environment, IAuthorizationService authorization)
         {
             _configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
             _userService = userService ?? throw new ArgumentNullException(nameof(userService));
             _customerService = customerService ?? throw new ArgumentNullException(nameof(customerService));
-            _mapper = mapper ?? throw new ArgumentNullException(nameof(mapper));
+            _environment = environment;
+            _authorization = authorization;
         }
 
         /// <summary>
@@ -33,8 +35,12 @@ namespace EcommerceProduct.API.Controllers
         /// <param name="registrationDto">User registration information</param>
         /// <returns>Created user information</returns>
         [HttpPost("register")]
+        [AllowAnonymous]
         public async Task<ActionResult<UserDto>> Register([FromBody] UserRegistrationDto registrationDto)
         {
+            if (!_environment.IsDevelopment())
+                return NotFound();
+
             try
             {
                 if (!ModelState.IsValid)
@@ -49,23 +55,19 @@ namespace EcommerceProduct.API.Controllers
                 }
 
                 // Map DTO to User entity
-                var user = _mapper.Map<User>(registrationDto);
+                var user = registrationDto.ToEntity();
 
                 // Register the user (password will be hashed in service)
                 var createdUser = await _userService.RegisterUserAsync(user, registrationDto.Password);
 
                 // Map back to DTO for response (without sensitive information)
-                var userDto = _mapper.Map<UserDto>(createdUser);
+                var userDto = createdUser.ToDto();
 
                 return CreatedAtAction(nameof(GetUser), new { id = createdUser.Id }, userDto);
             }
             catch (InvalidOperationException ex)
             {
                 return Conflict(ex.Message);
-            }
-            catch (Exception ex)
-            {
-                return StatusCode(500, $"An error occurred during registration: {ex.Message}");
             }
         }
 
@@ -75,42 +77,32 @@ namespace EcommerceProduct.API.Controllers
         /// <param name="loginDto">Login credentials</param>
         /// <returns>JWT token and user information</returns>
         [HttpPost("login")]
+        [AllowAnonymous]
         public async Task<ActionResult<AuthenticationResponse>> Login([FromBody] UserLoginDto loginDto)
         {
-            try
+            if (!_environment.IsDevelopment())
+                return NotFound();
+
+            if (string.IsNullOrWhiteSpace(_configuration["Authentication:SecretForKey"]))
+                return Problem(statusCode: StatusCodes.Status503ServiceUnavailable,
+                    title: "Configure the development signing key.");
+
+            var user = await _userService.ValidateUserAsync(loginDto.Username, loginDto.Password);
+            if (user == null)
             {
-                if (!ModelState.IsValid)
-                {
-                    return BadRequest(ModelState);
-                }
-
-                // Validate user credentials
-                var user = await _userService.ValidateUserAsync(loginDto.Username, loginDto.Password);
-                if (user == null)
-                {
-                    return Unauthorized("Invalid username or password.");
-                }
-
-                // Update last login time
-                await _userService.UpdateLastLoginAsync(user.Id);
-
-                // Generate JWT token
-                var token = GenerateJwtToken(user);
-                var userDto = _mapper.Map<UserDto>(user);
-
-                var response = new AuthenticationResponse
-                {
-                    Token = token,
-                    User = userDto,
-                    ExpiresAt = DateTime.UtcNow.AddHours(1)
-                };
-
-                return Ok(response);
+                return Unauthorized("Invalid username or password.");
             }
-            catch (Exception ex)
+
+            await _userService.UpdateLastLoginAsync(user.Id);
+            var issuedAt = DateTime.UtcNow;
+            issuedAt = issuedAt.AddTicks(-(issuedAt.Ticks % TimeSpan.TicksPerSecond));
+            var expiresAt = issuedAt.AddHours(1);
+            return Ok(new AuthenticationResponse
             {
-                return StatusCode(500, $"An error occurred during authentication: {ex.Message}");
-            }
+                Token = GenerateJwtToken(user, issuedAt, expiresAt),
+                User = user.ToDto(),
+                ExpiresAt = expiresAt
+            });
         }
 
         /// <summary>
@@ -137,6 +129,7 @@ namespace EcommerceProduct.API.Controllers
         /// <param name="authenticationRequestBody">Legacy authentication request</param>
         /// <returns>JWT token string</returns>
         [HttpPost("authenticate")]
+        [AllowAnonymous]
         public async Task<ActionResult<string>> Authenticate([FromBody] AuthenticationRequestBody authenticationRequestBody)
         {
             var loginDto = new UserLoginDto
@@ -170,7 +163,7 @@ namespace EcommerceProduct.API.Controllers
                 return NotFound();
             }
 
-            var userDto = _mapper.Map<UserDto>(user);
+            var userDto = user.ToDto();
             return Ok(userDto);
         }
 
@@ -183,7 +176,7 @@ namespace EcommerceProduct.API.Controllers
         public async Task<ActionResult<IEnumerable<UserDto>>> GetAllUsers()
         {
             var users = await _userService.GetAllUsersAsync();
-            var userDtos = _mapper.Map<IEnumerable<UserDto>>(users);
+            var userDtos = users.Select(entity => entity.ToDto()).ToList();
             return Ok(userDtos);
         }
 
@@ -196,6 +189,9 @@ namespace EcommerceProduct.API.Controllers
         [Authorize]
         public async Task<ActionResult<UserWithCustomerDto>> GetUserWithCustomer(int id)
         {
+            if (!(await _authorization.AuthorizeAsync(User, id, "OwnerOrAdmin")).Succeeded)
+                return NotFound();
+
             // Get user first
             var user = await _userService.GetUserByIdAsync(id);
             if (user == null)
@@ -207,8 +203,7 @@ namespace EcommerceProduct.API.Controllers
             var customer = await _customerService.GetCustomerByUserIdAsync(id);
 
             // Create a combined DTO
-            var userWithCustomerDto = _mapper.Map<UserDto>(user);
-            var customerDto = customer != null ? _mapper.Map<CustomerDto>(customer) : null;
+            var customerDto = customer != null ? customer.ToDto() : null;
 
             var result = new UserWithCustomerDto
             {
@@ -236,6 +231,9 @@ namespace EcommerceProduct.API.Controllers
         [Authorize]
         public async Task<ActionResult<CustomerDto>> CreateCustomerProfile(int id, [FromBody] CreateCustomerProfileDto createCustomerDto)
         {
+            if (!(await _authorization.AuthorizeAsync(User, id, "OwnerOrAdmin")).Succeeded)
+                return NotFound();
+
             try
             {
                 if (!ModelState.IsValid)
@@ -257,13 +255,13 @@ namespace EcommerceProduct.API.Controllers
                 }
 
                 // Map DTO to Customer entity
-                var customer = _mapper.Map<Customer>(createCustomerDto);
+                var customer = createCustomerDto.ToEntity();
 
                 // Create customer profile
                 var createdCustomer = await _customerService.CreateCustomerProfileAsync(id, customer);
 
                 // Map back to DTO for response
-                var customerDto = _mapper.Map<CustomerDto>(createdCustomer);
+                var customerDto = createdCustomer.ToDto();
 
                 return CreatedAtAction(nameof(GetUserWithCustomer), new { id = id }, customerDto);
             }
@@ -283,8 +281,12 @@ namespace EcommerceProduct.API.Controllers
         /// <param name="id">User ID</param>
         /// <returns>Boolean indicating if user has customer profile</returns>
         [HttpGet("{id}/customer/profile/check")]
+        [Authorize]
         public async Task<ActionResult<bool>> HasCustomerProfile(int id)
         {
+            if (!(await _authorization.AuthorizeAsync(User, id, "OwnerOrAdmin")).Succeeded)
+                return NotFound();
+
             var user = await _userService.GetUserByIdAsync(id);
             if (user == null)
             {
@@ -295,13 +297,16 @@ namespace EcommerceProduct.API.Controllers
             return Ok(hasProfile);
         }
 
-        private string GenerateJwtToken(User user)
+        private string GenerateJwtToken(User user, DateTime issuedAt, DateTime expiresAt)
         {
             var securityKey = new SymmetricSecurityKey(Convert.FromBase64String(_configuration["Authentication:SecretForKey"] ??
                                     throw new InvalidOperationException("Authentication:SecretForKey is required")));
             var signingCredentials = new SigningCredentials(securityKey, SecurityAlgorithms.HmacSha256);
             var claimsForToken = new List<Claim>();
-            claimsForToken.Add(new Claim("sub", user.Id.ToString()));
+            claimsForToken.Add(new Claim(JwtRegisteredClaimNames.Sub, user.Id.ToString()));
+            claimsForToken.Add(new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()));
+            claimsForToken.Add(new Claim(JwtRegisteredClaimNames.Iat,
+                new DateTimeOffset(issuedAt).ToUnixTimeSeconds().ToString(), ClaimValueTypes.Integer64));
             claimsForToken.Add(new Claim("given_name", user.FirstName));
             claimsForToken.Add(new Claim("family_name", user.LastName));
             claimsForToken.Add(new Claim("role_name", user.Role));
@@ -310,9 +315,8 @@ namespace EcommerceProduct.API.Controllers
                 _configuration["Authentication:Issuer"],
                 _configuration["Authentication:Audience"],
                 claimsForToken,
-                DateTime.UtcNow,
-                //DateTime.UtcNow.AddHours(1),
-                DateTime.UtcNow.AddYears(2),
+                issuedAt,
+                expiresAt,
                 signingCredentials);
 
             var tokenToReturn = new JwtSecurityTokenHandler().WriteToken(jwtSecurityToken);

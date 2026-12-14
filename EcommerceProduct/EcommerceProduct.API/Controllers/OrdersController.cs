@@ -1,4 +1,3 @@
-using AutoMapper;
 using Microsoft.AspNetCore.Mvc;
 using EcommerceProduct.API.Models;
 using Microsoft.AspNetCore.Authorization;
@@ -17,13 +16,13 @@ namespace EcommerceProduct.API.Controllers
     {
         private readonly IOrderService _orderService;
         private readonly IUserService _userService;
-        private readonly IMapper _mapper;
+        private readonly IAuthorizationService _authorization;
 
-        public OrdersController(IOrderService orderService, IUserService userService, IMapper mapper)
+        public OrdersController(IOrderService orderService, IUserService userService, IAuthorizationService authorization)
         {
             _orderService = orderService ?? throw new ArgumentNullException(nameof(orderService));
             _userService = userService ?? throw new ArgumentNullException(nameof(userService));
-            _mapper = mapper ?? throw new ArgumentNullException(nameof(mapper));
+            _authorization = authorization;
         }
 
         /// <summary>
@@ -51,7 +50,7 @@ namespace EcommerceProduct.API.Controllers
         public async Task<ActionResult<IEnumerable<OrderDto>>> GetOrders()
         {
             var orderEntities = await _orderService.GetOrdersAsync();
-            return Ok(_mapper.Map<IEnumerable<OrderDto>>(orderEntities));
+            return Ok(orderEntities.Select(entity => entity.ToDto()).ToList());
         }
 
         /// <summary>
@@ -72,7 +71,7 @@ namespace EcommerceProduct.API.Controllers
                 }
 
                 var orders = await _orderService.GetOrdersForCustomerAsync(user.Customer.Id);
-                return Ok(_mapper.Map<IEnumerable<OrderDto>>(orders));
+                return Ok(orders.Select(entity => entity.ToDto()).ToList());
             }
             catch (UnauthorizedAccessException ex)
             {
@@ -102,16 +101,12 @@ namespace EcommerceProduct.API.Controllers
                     return NotFound();
                 }
 
-                // Check if user can access this order
-                var currentUserId = GetCurrentUserId();
-                var userRole = User.FindFirst("role_name")?.Value;
-
-                if (userRole != "Admin" && orderEntity.Customer?.UserId != currentUserId)
+                if (!(await _authorization.AuthorizeAsync(User, orderEntity.Customer?.UserId, "OwnerOrAdmin")).Succeeded)
                 {
-                    return Forbid("You can only access your own orders.");
+                    return NotFound();
                 }
 
-                return Ok(_mapper.Map<OrderDto>(orderEntity));
+                return Ok(orderEntity.ToDto());
             }
             catch (UnauthorizedAccessException ex)
             {
@@ -148,7 +143,7 @@ namespace EcommerceProduct.API.Controllers
 
                 var order = await _orderService.CreateOrderAsync(orderDto, user.Customer.Id);
 
-                var createdOrderToReturn = _mapper.Map<OrderDto>(order);
+                var createdOrderToReturn = order.ToDto();
                 return CreatedAtRoute("GetOrder", new { orderId = order.Id }, createdOrderToReturn);
             }
             catch (UnauthorizedAccessException ex)
@@ -213,13 +208,9 @@ namespace EcommerceProduct.API.Controllers
                     return NotFound();
                 }
 
-                // Check if user can cancel this order
-                var currentUserId = GetCurrentUserId();
-                var userRole = User.FindFirst("role_name")?.Value;
-
-                if (userRole != "Admin" && orderEntity.Customer?.UserId != currentUserId)
+                if (!(await _authorization.AuthorizeAsync(User, orderEntity.Customer?.UserId, "OwnerOrAdmin")).Succeeded)
                 {
-                    return Forbid("You can only cancel your own orders.");
+                    return NotFound();
                 }
 
                 var cancelled = await _orderService.CancelOrderAsync(orderId);

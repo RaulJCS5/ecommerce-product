@@ -13,8 +13,6 @@ namespace EcommerceProduct.API.Services.Interface
         Task<bool> UserExistsAsync(string username, string email);
         Task UpdateLastLoginAsync(int userId);
         Task<bool> DeleteUserAsync(int userId);
-        string HashPassword(string password);
-        bool VerifyPassword(string password, string hashedPassword);
         Task<IEnumerable<User>> GetAllUsersAsync();
     }
 }

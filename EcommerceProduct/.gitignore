@@ -68,3 +68,7 @@ nunit-*.xml
 # database files
 *.db-shm
 *.db-wal
+*.pfx
+*.local.db
+*.local.db-shm
+*.local.db-wal

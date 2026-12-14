@@ -1,4 +1,3 @@
-using AutoMapper;
 using EcommerceProduct.API.Entities;
 using EcommerceProduct.API.Models;
 using EcommerceProduct.API.Repository.Implementation;
@@ -15,13 +14,11 @@ namespace EcommerceProduct.API.Controllers
     {
         private readonly IProductRepository _productRepository;
         private readonly IUserRepository _userRepository;
-        private readonly IMapper _mapper;
 
-        public AdminController(IProductRepository productRepository, IUserRepository userRepository, IMapper mapper)
+        public AdminController(IProductRepository productRepository, IUserRepository userRepository)
         {
             _productRepository = productRepository ?? throw new ArgumentNullException(nameof(productRepository));
             _userRepository = userRepository ?? throw new ArgumentNullException(nameof(userRepository));
-            _mapper = mapper ?? throw new ArgumentNullException(nameof(mapper));
         }
 
         /// <summary>
@@ -69,7 +66,7 @@ namespace EcommerceProduct.API.Controllers
             try
             {
                 var users = await _userRepository.GetAllUsersAsync();
-                return Ok(_mapper.Map<IEnumerable<UserDto>>(users));
+                return Ok(users.Select(entity => entity.ToDto()).ToList());
             }
             catch (Exception ex)
             {
@@ -142,7 +139,7 @@ namespace EcommerceProduct.API.Controllers
                     .Skip((pageNumber - 1) * pageSize)
                     .Take(pageSize);
 
-                return Ok(_mapper.Map<IEnumerable<OrderDto>>(paginatedOrders));
+                return Ok(paginatedOrders.Select(entity => entity.ToDto()).ToList());
             }
             catch (Exception ex)
             {
@@ -189,7 +186,7 @@ namespace EcommerceProduct.API.Controllers
         //    try
         //    {
         //        var customers = await _productRepository.GetCustomersAsync();
-        //        return Ok(_mapper.Map<IEnumerable<CustomerDto>>(customers));
+        //        return Ok(customers.Select(entity => entity.ToDto()).ToList());
         //    }
         //    catch (Exception ex)
         //    {
@@ -207,7 +204,7 @@ namespace EcommerceProduct.API.Controllers
             try
             {
                 var products = await _productRepository.GetProductsAsync();
-                return Ok(_mapper.Map<IEnumerable<ProductDto>>(products));
+                return Ok(products.Select(entity => entity.ToDto()).ToList());
             }
             catch (Exception ex)
             {
@@ -225,7 +222,7 @@ namespace EcommerceProduct.API.Controllers
             try
             {
                 var pendingReviews = await _productRepository.GetPendingReviewsAsync();
-                return Ok(_mapper.Map<IEnumerable<ProductReviewDto>>(pendingReviews));
+                return Ok(pendingReviews.Select(entity => entity.ToDto()).ToList());
             }
             catch (Exception ex)
             {
