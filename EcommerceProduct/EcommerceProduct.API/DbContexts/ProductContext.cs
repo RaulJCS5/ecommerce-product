@@ -6,12 +6,14 @@ namespace EcommerceProduct.API.DbContexts
     public class ProductContext : DbContext
     {
         public DbSet<Product> Products { get; set; }
+        public DbSet<StockMovement> StockMovements { get; set; }
         public DbSet<ProductCategory> ProductCategories { get; set; }
         public DbSet<ProductReview> ProductReviews { get; set; }
         public DbSet<Customer> Customers { get; set; }
         public DbSet<Order> Orders { get; set; }
         public DbSet<OrderItem> OrderItems { get; set; }
         public DbSet<User> Users { get; set; }
+        public DbSet<ExternalIdentity> ExternalIdentities { get; set; }
 
         public ProductContext(DbContextOptions<ProductContext> options)
             : base(options)
@@ -22,6 +24,41 @@ namespace EcommerceProduct.API.DbContexts
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
+            modelBuilder.Entity<StockMovement>(movement =>
+            {
+                movement.ToTable("StockMovements", table => table.HasCheckConstraint("CK_StockMovements_Balance",
+                    "\"StockBefore\" >= 0 AND \"StockAfter\" >= 0 AND \"StockBefore\" <> \"StockAfter\""));
+                movement.HasIndex(entry => new { entry.ProductId, entry.Id });
+                movement.HasIndex(entry => new { entry.OrderId, entry.ProductId, entry.Reason }).IsUnique();
+                movement.Property(entry => entry.OrderNumber).HasMaxLength(50);
+                movement.Property(entry => entry.Note).HasMaxLength(200);
+                movement.HasOne(entry => entry.Product).WithMany().HasForeignKey(entry => entry.ProductId)
+                    .OnDelete(DeleteBehavior.Restrict);
+                movement.HasOne(entry => entry.Order).WithMany().HasForeignKey(entry => entry.OrderId)
+                    .OnDelete(DeleteBehavior.SetNull);
+                movement.HasOne(entry => entry.ActorUser).WithMany().HasForeignKey(entry => entry.ActorUserId)
+                    .OnDelete(DeleteBehavior.SetNull);
+            });
+
+            modelBuilder.Entity<ExternalIdentity>(identity =>
+            {
+                identity.HasKey(link => new { link.Issuer, link.Subject });
+                identity.Property(link => link.Issuer).HasMaxLength(512);
+                identity.Property(link => link.Subject).HasMaxLength(255);
+                identity.HasOne(link => link.User).WithMany().HasForeignKey(link => link.UserId);
+            });
+
+            modelBuilder.Entity<CheckoutPayment>(payment =>
+            {
+                payment.HasKey(entity => entity.OrderId);
+                payment.HasIndex(entity => new { entity.CustomerId, entity.RequestKey }).IsUnique();
+                payment.HasIndex(entity => entity.SessionId).IsUnique();
+                payment.Property(entity => entity.Currency).HasMaxLength(3);
+                payment.Property(entity => entity.SessionId).HasMaxLength(255);
+                payment.HasOne<Order>().WithOne(order => order.Payment)
+                    .HasForeignKey<CheckoutPayment>(entity => entity.OrderId);
+            });
+
             // Configure User
             modelBuilder.Entity<User>()
                 .HasIndex(u => u.Username)

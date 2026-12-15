@@ -22,6 +22,9 @@ namespace EcommerceProduct.API.Entities
         [Required]
         public OrderStatus Status { get; set; } = OrderStatus.Pending;
 
+        public bool StockDebited { get; set; }
+        public CheckoutPayment? Payment { get; set; }
+
         [MaxLength(500)]
         public string? Notes { get; set; }
 
