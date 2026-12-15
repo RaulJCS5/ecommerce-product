@@ -1,9 +1,10 @@
-using System.Text.Json;
-using AutoMapper;
-using Microsoft.AspNetCore.Mvc;
+using EcommerceProduct.API.Entities;
 using EcommerceProduct.API.Models;
-using EcommerceProduct.API.Services;
+using EcommerceProduct.API.Services.Interface;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using System.Security.Claims;
+using System.Text.Json;
 
 namespace EcommerceProduct.API.Controllers
 {
@@ -12,14 +13,12 @@ namespace EcommerceProduct.API.Controllers
     [Route("api/products")]
     public class ProductsController : ControllerBase
     {
-        private readonly IProductRepository _productRepository;
-        private readonly IMapper _mapper;
+        private readonly IProductService _productService;
         const int maxProductsPageSize = 20;
 
-        public ProductsController(IProductRepository productRepository, IMapper mapper)
+        public ProductsController(IProductService productService)
         {
-            _productRepository = productRepository ?? throw new ArgumentNullException(nameof(productRepository));
-            _mapper = mapper ?? throw new ArgumentNullException(nameof(mapper));
+            _productService = productService ?? throw new ArgumentNullException(nameof(productService));
         }
 
         /// <summary>
@@ -35,6 +34,7 @@ namespace EcommerceProduct.API.Controllers
         /// <param name="pageSize">Page size for pagination</param>
         /// <returns>List of products</returns>
         [HttpGet]
+        [AllowAnonymous]
         public async Task<ActionResult<IEnumerable<ProductDto>>> GetProducts(
             [FromQuery] string? name,
             [FromQuery] string? searchQuery,
@@ -45,17 +45,36 @@ namespace EcommerceProduct.API.Controllers
             [FromQuery] int pageNumber = 1,
             [FromQuery] int pageSize = 10)
         {
-            if (pageSize > maxProductsPageSize)
+            try
             {
-                pageSize = maxProductsPageSize;
+                if (pageSize > maxProductsPageSize)
+                {
+                    pageSize = maxProductsPageSize;
+                }
+
+                // Validate page number
+                if (pageNumber < 1)
+                {
+                    pageNumber = 1;
+                }
+
+                // Validate price range
+                if (minPrice.HasValue && maxPrice.HasValue && minPrice > maxPrice)
+                {
+                    return BadRequest("Minimum price cannot be greater than maximum price.");
+                }
+
+                var (productEntities, paginationMetadata) = await _productService.GetProductsAsync(
+                    name, searchQuery, categoryId, minPrice, maxPrice, inStock, pageNumber, pageSize);
+
+                Response.Headers.Append("X-Pagination", JsonSerializer.Serialize(paginationMetadata));
+
+                return Ok(productEntities.Select(entity => entity.ToDto()).ToList());
             }
-
-            var (productEntities, paginationMetadata) = await _productRepository.GetProductsAsync(
-                name, searchQuery, categoryId, minPrice, maxPrice, inStock, pageNumber, pageSize);
-
-            Response.Headers.Append("X-Pagination", JsonSerializer.Serialize(paginationMetadata));
-
-            return Ok(_mapper.Map<IEnumerable<ProductDto>>(productEntities));
+            catch (Exception ex)
+            {
+                return StatusCode(500, $"An error occurred while retrieving products: {ex.Message}");
+            }
         }
 
         /// <summary>
@@ -65,96 +84,213 @@ namespace EcommerceProduct.API.Controllers
         /// <param name="includeReviews">Whether to include product reviews</param>
         /// <returns>Product details</returns>
         [HttpGet("{productId}", Name = "GetProduct")]
+        [AllowAnonymous]
         public async Task<IActionResult> GetProduct(int productId, bool includeReviews = false)
         {
-            var product = await _productRepository.GetProductAsync(productId, includeReviews);
-
-            if (product == null)
+            try
             {
-                return NotFound();
-            }
+                var product = await _productService.GetProductAsync(productId, includeReviews);
 
-            if (includeReviews)
+                if (product is not { IsActive: true })
+                {
+                    return NotFound("Product not found.");
+                }
+
+                if (includeReviews)
+                {
+                    return Ok(product.ToDtoWithReviews());
+                }
+
+                return Ok(product.ToDto());
+            }
+            catch (Exception ex)
             {
-                return Ok(_mapper.Map<ProductWithReviewsDto>(product));
+                return StatusCode(500, $"An error occurred while retrieving the product: {ex.Message}");
             }
-
-            return Ok(_mapper.Map<ProductDto>(product));
         }
 
         /// <summary>
-        /// Create a new product
+        /// Create a new product (Admin only)
         /// </summary>
         /// <param name="product">Product creation data</param>
         /// <returns>Created product</returns>
         [HttpPost]
+        [Authorize(Policy = "MustBeAdmin")]
         public async Task<ActionResult<ProductDto>> CreateProduct(ProductForCreationDto product)
         {
-            // Validate category exists
-            if (!await _productRepository.ProductCategoryExistsAsync(product.CategoryId))
+            try
             {
-                return BadRequest("Category does not exist.");
+                if (!ModelState.IsValid)
+                {
+                    return BadRequest(ModelState);
+                }
+
+                // Validate category exists
+                if (!await _productService.ProductCategoryExistsAsync(product.CategoryId))
+                {
+                    return BadRequest("Category does not exist.");
+                }
+
+                var productEntity = product.ToEntity();
+                var createdProduct = await _productService.CreateProductAsync(productEntity, ActorUserId);
+
+                var createdProductToReturn = createdProduct.ToDto();
+
+                return CreatedAtRoute("GetProduct",
+                    new { productId = createdProductToReturn.Id },
+                    createdProductToReturn);
             }
-
-            var productEntity = _mapper.Map<Entities.Product>(product);
-            _productRepository.AddProductAsync(productEntity);
-            await _productRepository.SaveChangesAsync();
-
-            var createdProductToReturn = _mapper.Map<ProductDto>(productEntity);
-
-            return CreatedAtRoute("GetProduct",
-                new { productId = createdProductToReturn.Id },
-                createdProductToReturn);
+            catch (Exception ex)
+            {
+                return StatusCode(500, $"An error occurred while creating the product: {ex.Message}");
+            }
         }
 
         /// <summary>
-        /// Update an existing product
+        /// Update an existing product (Admin only)
         /// </summary>
         /// <param name="productId">The ID of the product to update</param>
         /// <param name="product">Product update data</param>
         /// <returns>No content if successful</returns>
         [HttpPut("{productId}")]
+        [Authorize(Policy = "MustBeAdmin")]
         public async Task<ActionResult> UpdateProduct(int productId, ProductForUpdateDto product)
         {
-            var productEntity = await _productRepository.GetProductAsync(productId);
-
-            if (productEntity == null)
+            try
             {
-                return NotFound();
-            }
+                if (!ModelState.IsValid)
+                {
+                    return BadRequest(ModelState);
+                }
 
-            // Validate category exists
-            if (!await _productRepository.ProductCategoryExistsAsync(product.CategoryId))
+                // Validate category exists
+                if (!await _productService.ProductCategoryExistsAsync(product.CategoryId))
+                {
+                    return BadRequest("Category does not exist.");
+                }
+
+                // Use the more efficient DTO-based update method
+                var updated = await _productService.UpdateProductAsync(productId, product, ActorUserId);
+
+                if (!updated)
+                {
+                    return NotFound("Product not found.");
+                }
+
+                return NoContent();
+            }
+            catch (Exception ex)
             {
-                return BadRequest("Category does not exist.");
+                return StatusCode(500, $"An error occurred while updating the product: {ex.Message}");
             }
-
-            _mapper.Map(product, productEntity);
-            _productRepository.UpdateProduct(productEntity);
-            await _productRepository.SaveChangesAsync();
-
-            return NoContent();
         }
 
         /// <summary>
-        /// Delete a product
+        /// Partially update a product (Admin only) - only provided fields are updated
+        /// </summary>
+        /// <param name="productId">The ID of the product to update</param>
+        /// <param name="product">Product partial update data</param>
+        /// <returns>No content if successful</returns>
+        [HttpPatch("{productId}")]
+        [Authorize(Policy = "MustBeAdmin")]
+        public async Task<ActionResult> PartialUpdateProduct(int productId, ProductPartialUpdateDto product)
+        {
+            try
+            {
+                if (!ModelState.IsValid)
+                {
+                    return BadRequest(ModelState);
+                }
+
+                // Validate category exists if it's being updated
+                if (product.CategoryId.HasValue && !await _productService.ProductCategoryExistsAsync(product.CategoryId.Value))
+                {
+                    return BadRequest("Category does not exist.");
+                }
+
+                // Use the ultra-efficient partial update method
+                var updated = await _productService.PartialUpdateProductAsync(productId, product, ActorUserId);
+
+                if (!updated)
+                {
+                    return NotFound("Product not found.");
+                }
+
+                return NoContent();
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, $"An error occurred while updating the product: {ex.Message}");
+            }
+        }
+
+        /// <summary>
+        /// Delete a product (Admin only)
         /// </summary>
         /// <param name="productId">The ID of the product to delete</param>
         /// <returns>No content if successful</returns>
         [HttpDelete("{productId}")]
+        [Authorize(Policy = "MustBeAdmin")]
         public async Task<ActionResult> DeleteProduct(int productId)
         {
-            var productEntity = await _productRepository.GetProductAsync(productId);
-
-            if (productEntity == null)
+            try
             {
-                return NotFound();
+                var deleted = await _productService.DeleteProductAsync(productId);
+
+                if (!deleted)
+                {
+                    return NotFound("Product not found.");
+                }
+
+                return NoContent();
             }
-
-            _productRepository.DeleteProduct(productEntity);
-            await _productRepository.SaveChangesAsync();
-
-            return NoContent();
+            catch (EcommerceProduct.API.Services.ResourceConflictException ex)
+            {
+                return Problem(statusCode: StatusCodes.Status409Conflict, title: ex.Message);
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, $"An error occurred while deleting the product: {ex.Message}");
+            }
         }
+
+        /// <summary>
+        /// Update product stock quantity (Admin only)
+        /// </summary>
+        /// <param name="productId">The ID of the product</param>
+        /// <param name="stockUpdate">Stock update data</param>
+        /// <returns>No content if successful</returns>
+        [HttpPatch("{productId}/stock")]
+        [Authorize(Policy = "MustBeAdmin")]
+        public async Task<ActionResult> UpdateProductStock(int productId, [FromBody] ProductStockUpdateDto stockUpdate)
+        {
+            try
+            {
+                if (!ModelState.IsValid)
+                {
+                    return BadRequest(ModelState);
+                }
+
+                var updated = await _productService.UpdateProductStockAsync(productId, stockUpdate.StockQuantity,
+                    ActorUserId, stockUpdate.ExpectedStockQuantity, stockUpdate.Note);
+
+                if (!updated)
+                {
+                    return NotFound("Product not found.");
+                }
+
+                return NoContent();
+            }
+            catch (EcommerceProduct.API.Services.ResourceConflictException ex)
+            {
+                return Problem(statusCode: StatusCodes.Status409Conflict, title: ex.Message);
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, $"An error occurred while updating product stock: {ex.Message}");
+            }
+        }
+
+        private int ActorUserId => int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
     }
 }

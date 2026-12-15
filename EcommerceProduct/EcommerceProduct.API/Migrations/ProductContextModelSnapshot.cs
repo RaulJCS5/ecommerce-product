@@ -15,7 +15,44 @@ namespace EcommerceProduct.API.Migrations
         protected override void BuildModel(ModelBuilder modelBuilder)
         {
 #pragma warning disable 612, 618
-            modelBuilder.HasAnnotation("ProductVersion", "9.0.9");
+            modelBuilder.HasAnnotation("ProductVersion", "10.0.16");
+
+            modelBuilder.Entity("EcommerceProduct.API.Entities.CheckoutPayment", b =>
+                {
+                    b.Property<int>("OrderId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Currency")
+                        .IsRequired()
+                        .HasMaxLength(3)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("CustomerId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid>("RequestKey")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SessionId")
+                        .HasMaxLength(255)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SessionUrl")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("OrderId");
+
+                    b.HasIndex("SessionId")
+                        .IsUnique();
+
+                    b.HasIndex("CustomerId", "RequestKey")
+                        .IsUnique();
+
+                    b.ToTable("CheckoutPayment");
+                });
 
             modelBuilder.Entity("EcommerceProduct.API.Entities.Customer", b =>
                 {
@@ -54,6 +91,26 @@ namespace EcommerceProduct.API.Migrations
                     b.ToTable("Customers");
                 });
 
+            modelBuilder.Entity("EcommerceProduct.API.Entities.ExternalIdentity", b =>
+                {
+                    b.Property<string>("Issuer")
+                        .HasMaxLength(512)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Subject")
+                        .HasMaxLength(255)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Issuer", "Subject");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("ExternalIdentities");
+                });
+
             modelBuilder.Entity("EcommerceProduct.API.Entities.Order", b =>
                 {
                     b.Property<int>("Id")
@@ -80,6 +137,9 @@ namespace EcommerceProduct.API.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<int>("Status")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("StockDebited")
                         .HasColumnType("INTEGER");
 
                     b.Property<decimal>("TotalAmount")
@@ -243,6 +303,56 @@ namespace EcommerceProduct.API.Migrations
                     b.ToTable("ProductReviews");
                 });
 
+            modelBuilder.Entity("EcommerceProduct.API.Entities.StockMovement", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("ActorUserId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("OccurredAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("OrderId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("OrderNumber")
+                        .HasMaxLength(50)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("ProductId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Reason")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("StockAfter")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("StockBefore")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ActorUserId");
+
+                    b.HasIndex("ProductId", "Id");
+
+                    b.HasIndex("OrderId", "ProductId", "Reason")
+                        .IsUnique();
+
+                    b.ToTable("StockMovements", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_StockMovements_Balance", "\"StockBefore\" >= 0 AND \"StockAfter\" >= 0 AND \"StockBefore\" <> \"StockAfter\"");
+                        });
+                });
+
             modelBuilder.Entity("EcommerceProduct.API.Entities.User", b =>
                 {
                     b.Property<int>("Id")
@@ -299,11 +409,31 @@ namespace EcommerceProduct.API.Migrations
                     b.ToTable("Users");
                 });
 
+            modelBuilder.Entity("EcommerceProduct.API.Entities.CheckoutPayment", b =>
+                {
+                    b.HasOne("EcommerceProduct.API.Entities.Order", null)
+                        .WithOne("Payment")
+                        .HasForeignKey("EcommerceProduct.API.Entities.CheckoutPayment", "OrderId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("EcommerceProduct.API.Entities.Customer", b =>
                 {
                     b.HasOne("EcommerceProduct.API.Entities.User", "User")
                         .WithOne("Customer")
                         .HasForeignKey("EcommerceProduct.API.Entities.Customer", "UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("EcommerceProduct.API.Entities.ExternalIdentity", b =>
+                {
+                    b.HasOne("EcommerceProduct.API.Entities.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
@@ -362,6 +492,31 @@ namespace EcommerceProduct.API.Migrations
                     b.Navigation("Product");
                 });
 
+            modelBuilder.Entity("EcommerceProduct.API.Entities.StockMovement", b =>
+                {
+                    b.HasOne("EcommerceProduct.API.Entities.User", "ActorUser")
+                        .WithMany()
+                        .HasForeignKey("ActorUserId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("EcommerceProduct.API.Entities.Order", "Order")
+                        .WithMany()
+                        .HasForeignKey("OrderId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("EcommerceProduct.API.Entities.Product", "Product")
+                        .WithMany()
+                        .HasForeignKey("ProductId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("ActorUser");
+
+                    b.Navigation("Order");
+
+                    b.Navigation("Product");
+                });
+
             modelBuilder.Entity("EcommerceProduct.API.Entities.Customer", b =>
                 {
                     b.Navigation("Orders");
@@ -370,6 +525,8 @@ namespace EcommerceProduct.API.Migrations
             modelBuilder.Entity("EcommerceProduct.API.Entities.Order", b =>
                 {
                     b.Navigation("OrderItems");
+
+                    b.Navigation("Payment");
                 });
 
             modelBuilder.Entity("EcommerceProduct.API.Entities.Product", b =>

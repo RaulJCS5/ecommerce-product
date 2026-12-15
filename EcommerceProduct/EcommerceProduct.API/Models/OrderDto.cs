@@ -12,6 +12,8 @@ namespace EcommerceProduct.API.Models
         public DateTime OrderDate { get; set; }
         public decimal TotalAmount { get; set; }
         public OrderStatus Status { get; set; }
+        public PaymentStatus? PaymentStatus { get; set; }
+        public bool IsSimulatedPayment { get; set; }
         public string? Notes { get; set; }
         public string? ShippingAddress { get; set; }
         public int CustomerId { get; set; }

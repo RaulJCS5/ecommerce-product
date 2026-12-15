@@ -1,0 +1,77 @@
+@EcommerceProduct.API_HostAddress = https://localhost:7032
+# testuser
+@jwtToken = {{$processEnv ECOMMERCE_USER_TOKEN}}
+
+# admin
+@jwtTokenAdmin = {{$processEnv ECOMMERCE_ADMIN_TOKEN}}
+
+### ========================
+### USER AUTHENTICATION
+### ========================
+
+### Register an account (regular user)
+POST {{EcommerceProduct.API_HostAddress}}/api/authentication/register
+Content-Type: application/json
+
+{
+  "username": "{{$processEnv ECOMMERCE_ADMIN_USERNAME}}",
+  "email": "{{$processEnv ECOMMERCE_ADMIN_EMAIL}}",
+  "password": "{{$processEnv ECOMMERCE_ADMIN_PASSWORD}}",
+  "firstName": "admin",
+  "lastName": "admin"
+  }
+
+### 1. Register a new user
+POST {{EcommerceProduct.API_HostAddress}}/api/authentication/register
+Content-Type: application/json
+
+{
+  "username": "{{$processEnv ECOMMERCE_USER_USERNAME}}",
+  "email": "{{$processEnv ECOMMERCE_USER_EMAIL}}",
+  "password": "{{$processEnv ECOMMERCE_USER_PASSWORD}}",
+  "firstName": "Test",
+  "lastName": "User"
+  }
+
+### 2. Login with user credentials
+POST {{EcommerceProduct.API_HostAddress}}/api/authentication/login
+Content-Type: application/json
+
+{
+  "username": "{{$processEnv ECOMMERCE_USER_USERNAME}}",
+  "password": "{{$processEnv ECOMMERCE_USER_PASSWORD}}"
+}
+
+### 2. Login with user credentials
+POST {{EcommerceProduct.API_HostAddress}}/api/authentication/login
+Content-Type: application/json
+
+{
+  "username": "{{$processEnv ECOMMERCE_ADMIN_USERNAME}}",
+  "password": "{{$processEnv ECOMMERCE_ADMIN_PASSWORD}}"
+}
+
+### 3. User Authentication (POST request to obtain JWT token)
+POST {{EcommerceProduct.API_HostAddress}}/api/authentication/authenticate
+Content-Type: application/json
+
+{
+  "username": "{{$processEnv ECOMMERCE_USER_USERNAME}}",
+  "password": "{{$processEnv ECOMMERCE_USER_PASSWORD}}"
+}
+
+### 4. Delete user by ID
+DELETE {{EcommerceProduct.API_HostAddress}}/api/authentication/2
+Accept: application/json
+Authorization: Bearer {{jwtTokenAdmin}}
+
+### 4. Get user by ID
+GET {{EcommerceProduct.API_HostAddress}}/api/authentication/1
+Accept: application/json
+Authorization: Bearer {{jwtTokenAdmin}}
+
+### 4. Get all users
+
+GET {{EcommerceProduct.API_HostAddress}}/api/authentication
+Accept: application/json
+Authorization: Bearer {{jwtTokenAdmin}}

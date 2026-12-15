@@ -1,23 +1,41 @@
-using AutoMapper;
 using Microsoft.AspNetCore.Mvc;
 using EcommerceProduct.API.Models;
-using EcommerceProduct.API.Services;
 using Microsoft.AspNetCore.Authorization;
+using EcommerceProduct.API.Services.Interface;
+using System.Security.Claims;
 
 namespace EcommerceProduct.API.Controllers
 {
     [ApiController]
-    [Authorize]
     [Route("api/products/{productId}/reviews")]
     public class ProductReviewsController : ControllerBase
     {
-        private readonly IProductRepository _productRepository;
-        private readonly IMapper _mapper;
+        private readonly IProductReviewService _productReviewService;
+        private readonly IUserService _userService;
 
-        public ProductReviewsController(IProductRepository productRepository, IMapper mapper)
+        public ProductReviewsController(IProductReviewService productReviewService,
+            IUserService userService)
         {
-            _productRepository = productRepository ?? throw new ArgumentNullException(nameof(productRepository));
-            _mapper = mapper ?? throw new ArgumentNullException(nameof(mapper));
+            _productReviewService = productReviewService ??
+                throw new ArgumentNullException(nameof(productReviewService));
+            _userService = userService ??
+                throw new ArgumentNullException(nameof(userService));
+        }
+
+        /// <summary>
+        /// Helper method to safely get the current authenticated user ID
+        /// </summary>
+        /// <returns>User ID from the JWT token claims</returns>
+        private int GetCurrentUserId()
+        {
+            var userIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+
+            if (string.IsNullOrEmpty(userIdClaim) || !int.TryParse(userIdClaim, out var userId))
+            {
+                throw new UnauthorizedAccessException("Invalid or missing user ID in token.");
+            }
+
+            return userId;
         }
 
         /// <summary>
@@ -26,15 +44,22 @@ namespace EcommerceProduct.API.Controllers
         /// <param name="productId">The ID of the product</param>
         /// <returns>List of product reviews</returns>
         [HttpGet]
+        [AllowAnonymous]
         public async Task<ActionResult<IEnumerable<ProductReviewDto>>> GetProductReviews(int productId)
         {
-            if (!await _productRepository.ProductExistsAsync(productId))
+            try
             {
-                return NotFound();
+                var reviewsForProduct = await _productReviewService.GetProductReviewsAsync(productId);
+                return Ok(reviewsForProduct.Where(review => review.IsApproved).Select(review => review.ToDto()).ToList());
             }
-
-            var reviewsForProduct = await _productRepository.GetProductReviewsAsync(productId);
-            return Ok(_mapper.Map<IEnumerable<ProductReviewDto>>(reviewsForProduct));
+            catch (InvalidOperationException ex)
+            {
+                return NotFound(ex.Message);
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, $"An error occurred while retrieving reviews: {ex.Message}");
+            }
         }
 
         /// <summary>
@@ -44,21 +69,28 @@ namespace EcommerceProduct.API.Controllers
         /// <param name="reviewId">The ID of the review</param>
         /// <returns>Product review details</returns>
         [HttpGet("{reviewId}", Name = "GetProductReview")]
+        [AllowAnonymous]
         public async Task<ActionResult<ProductReviewDto>> GetProductReview(int productId, int reviewId)
         {
-            if (!await _productRepository.ProductExistsAsync(productId))
+            try
             {
-                return NotFound();
+                var reviewForProduct = await _productReviewService.GetProductReviewAsync(productId, reviewId);
+
+                if (reviewForProduct is not { IsApproved: true })
+                {
+                    return NotFound("Review not found.");
+                }
+
+                return Ok(reviewForProduct.ToDto());
             }
-
-            var reviewForProduct = await _productRepository.GetProductReviewAsync(productId, reviewId);
-
-            if (reviewForProduct == null)
+            catch (InvalidOperationException ex)
             {
-                return NotFound();
+                return NotFound(ex.Message);
             }
-
-            return Ok(_mapper.Map<ProductReviewDto>(reviewForProduct));
+            catch (Exception ex)
+            {
+                return StatusCode(500, $"An error occurred while retrieving the review: {ex.Message}");
+            }
         }
 
         /// <summary>
@@ -68,23 +100,39 @@ namespace EcommerceProduct.API.Controllers
         /// <param name="review">Review creation data</param>
         /// <returns>Created review</returns>
         [HttpPost]
+        [Authorize]
         public async Task<ActionResult<ProductReviewDto>> CreateProductReview(
             int productId, ProductReviewForCreationDto review)
         {
-            if (!await _productRepository.ProductExistsAsync(productId))
+            try
             {
-                return NotFound();
+                if (!ModelState.IsValid)
+                {
+                    return BadRequest(ModelState);
+                }
+
+                var currentUserId = GetCurrentUserId();
+
+                var reviewEntity = await _productReviewService.CreateProductReviewAsync(productId, review, currentUserId);
+
+                var createdReviewToReturn = reviewEntity.ToDto();
+
+                return CreatedAtRoute("GetProductReview",
+                    new { productId = productId, reviewId = createdReviewToReturn.Id },
+                    createdReviewToReturn);
             }
-
-            var reviewEntity = _mapper.Map<Entities.ProductReview>(review);
-            await _productRepository.AddProductReviewAsync(productId, reviewEntity);
-            await _productRepository.SaveChangesAsync();
-
-            var createdReviewToReturn = _mapper.Map<ProductReviewDto>(reviewEntity);
-
-            return CreatedAtRoute("GetProductReview",
-                new { productId = productId, reviewId = createdReviewToReturn.Id },
-                createdReviewToReturn);
+            catch (UnauthorizedAccessException ex)
+            {
+                return Unauthorized(ex.Message);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return BadRequest(ex.Message);
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, $"An error occurred while creating the review: {ex.Message}");
+            }
         }
 
         /// <summary>
@@ -95,52 +143,62 @@ namespace EcommerceProduct.API.Controllers
         /// <param name="approve">Whether to approve or disapprove the review</param>
         /// <returns>No content if successful</returns>
         [HttpPatch("{reviewId}/approve")]
+        [Authorize(Policy = "MustBeAdmin")]
         public async Task<ActionResult> ApproveProductReview(int productId, int reviewId, [FromBody] bool approve)
         {
-            if (!await _productRepository.ProductExistsAsync(productId))
+            try
             {
-                return NotFound();
+                var updated = await _productReviewService.ApproveProductReviewAsync(productId, reviewId, approve);
+
+                if (!updated)
+                {
+                    return NotFound("Product or review not found.");
+                }
+
+                return NoContent();
             }
-
-            var reviewEntity = await _productRepository.GetProductReviewAsync(productId, reviewId);
-
-            if (reviewEntity == null)
+            catch (Exception ex)
             {
-                return NotFound();
+                return StatusCode(500, $"An error occurred while updating the review: {ex.Message}");
             }
-
-            reviewEntity.IsApproved = approve;
-            _productRepository.UpdateProductReview(reviewEntity);
-            await _productRepository.SaveChangesAsync();
-
-            return NoContent();
         }
 
         /// <summary>
-        /// Delete a product review
+        /// Delete a product review (Users can delete own reviews, Admins can delete any)
         /// </summary>
         /// <param name="productId">The ID of the product</param>
         /// <param name="reviewId">The ID of the review</param>
         /// <returns>No content if successful</returns>
         [HttpDelete("{reviewId}")]
+        [Authorize]
         public async Task<ActionResult> DeleteProductReview(int productId, int reviewId)
         {
-            if (!await _productRepository.ProductExistsAsync(productId))
+            try
             {
-                return NotFound();
+                var currentUserId = GetCurrentUserId();
+                var isAdmin = User.IsInRole("Admin");
+
+                var deleted = await _productReviewService.DeleteProductReviewAsync(productId, reviewId, currentUserId, isAdmin);
+
+                if (!deleted)
+                {
+                    return NotFound("Product or review not found.");
+                }
+
+                return NoContent();
             }
-
-            var reviewEntity = await _productRepository.GetProductReviewAsync(productId, reviewId);
-
-            if (reviewEntity == null)
+            catch (UnauthorizedAccessException)
             {
-                return NotFound();
+                return Forbid();
             }
-
-            _productRepository.DeleteProductReview(reviewEntity);
-            await _productRepository.SaveChangesAsync();
-
-            return NoContent();
+            catch (InvalidOperationException ex)
+            {
+                return NotFound(ex.Message);
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, $"An error occurred while deleting the review: {ex.Message}");
+            }
         }
     }
 }
